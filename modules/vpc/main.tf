@@ -8,7 +8,6 @@ resource "aws_vpc" "this" {
   cidr_block           = var.vpc_cidr
   enable_dns_support   = true
   enable_dns_hostnames = true
-
 }
 
 resource "aws_internet_gateway" "this" {
@@ -24,9 +23,9 @@ resource "aws_subnet" "public" {
   map_public_ip_on_launch = true
 
   tags = {
-    Name = each.key
+    Name                                        = each.key
     "kubernetes.io/cluster/${var.cluster_name}" = "shared"
-    "kubernetes.io/role/elb" = "1"
+    "kubernetes.io/role/elb"                    = "1"
   }
 }
 
@@ -38,9 +37,9 @@ resource "aws_subnet" "private" {
   availability_zone = local.azs[index(keys(var.private_subnets), each.key)]
 
   tags = {
-    Name = each.key
+    Name                                        = each.key
     "kubernetes.io/cluster/${var.cluster_name}" = "shared"
-    "kubernetes.io/role/internal-elb" = "1"
+    "kubernetes.io/role/internal-elb"           = "1"
   }
 }
 

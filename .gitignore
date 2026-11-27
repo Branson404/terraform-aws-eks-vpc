@@ -1,0 +1,12 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfplan
+tfplan
+
+# Your own values and backend settings (the *.example files are committed)
+terraform.tfvars
+*.auto.tfvars
+backend.tf

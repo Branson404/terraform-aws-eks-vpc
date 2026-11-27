@@ -1,0 +1,12 @@
+# Optional remote state. Copy to backend.tf and replace the placeholders.
+# The S3 bucket and the DynamoDB table (partition key "LockID", type String)
+# must already exist; this repository does not create them.
+terraform {
+  backend "s3" {
+    bucket         = "<your-state-bucket>"
+    key            = "eks/terraform.tfstate"
+    region         = "<aws-region>"
+    dynamodb_table = "<your-lock-table>"
+    encrypt        = true
+  }
+}
