@@ -4,7 +4,7 @@
 terraform {
   backend "s3" {
     bucket         = "<your-state-bucket>"
-    key            = "eks/terraform.tfstate"
+    key            = "eks/<environment>/terraform.tfstate" # one key (or workspace) per environment
     region         = "<aws-region>"
     dynamodb_table = "<your-lock-table>"
     encrypt        = true

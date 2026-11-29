@@ -1,8 +1,10 @@
-# terraform-eks-multi-env
+# terraform-aws-eks-vpc
 
-[![Terraform](https://github.com/Branson404/terraform-eks-multi-env/actions/workflows/terraform.yml/badge.svg)](https://github.com/Branson404/terraform-eks-multi-env/actions/workflows/terraform.yml)
+[![Terraform](https://github.com/Branson404/terraform-aws-eks-vpc/actions/workflows/terraform.yml/badge.svg)](https://github.com/Branson404/terraform-aws-eks-vpc/actions/workflows/terraform.yml)
 
-Terraform for an AWS network and an Amazon EKS cluster with a managed node group, split into two small modules. All sizes, CIDRs and names come from variables, so the same code can be applied with different `tfvars` files for different environments.
+Terraform for an AWS network (VPC, public and private subnets, optional NAT gateway) and an Amazon EKS cluster with a managed node group, split into two small modules. All sizes, CIDRs and names come from variables.
+
+> **Read first: cost and network egress.** The nodes live in *private* subnets. By default (`enable_nat_gateway = true`) this stack creates **one NAT gateway**, which is what lets the nodes reach ECR, the EKS API and the internet. A NAT gateway is billed per hour plus per GB processed (roughly US$32 per month plus data charges in us-east-1 at the time of writing; check the current AWS price list), on top of the EKS control plane and the EC2 nodes. With `enable_nat_gateway = false` the nodes have no route out and cannot join the cluster unless you provide VPC endpoints yourself.
 
 ## Architecture
 
@@ -12,8 +14,10 @@ flowchart TB
         IGW[Internet gateway]
         subgraph PUB["Public subnets"]
             RT[Public route table 0.0.0.0/0 to IGW]
+            NAT[NAT gateway]
         end
         subgraph PRIV["Private subnets"]
+            PRT[Private route table 0.0.0.0/0 to NAT]
             subgraph EKS["EKS (module eks)"]
                 CP[EKS control plane]
                 NG[Managed node group]
@@ -24,14 +28,15 @@ flowchart TB
     IAMN[IAM role: nodes] --> NG
     CP --- NG
     PUB --- IGW
+    PRIV --- NAT
 ```
 
 ## What it creates
 
 | Module | Resources |
 | --- | --- |
-| `modules/vpc` | VPC with DNS support, internet gateway, public subnets, private subnets, a public route table associated with the public subnets. Subnets carry the Kubernetes cluster and load-balancer tags. |
-| `modules/eks` | EKS cluster and its IAM role (`AmazonEKSClusterPolicy`), managed node group and node IAM role (`AmazonEKSWorkerNodePolicy`, `AmazonEKS_CNI_Policy`, `AmazonEC2ContainerRegistryReadOnly`). The cluster and the node group run in the private subnets. |
+| `modules/vpc` | VPC with DNS support, internet gateway, public subnets, private subnets, a public route table (to the internet gateway), and, when `enable_nat_gateway` is true, an Elastic IP, one NAT gateway in the first public subnet and a private route table (to the NAT gateway) associated with the private subnets. Subnets carry the Kubernetes cluster and load-balancer tags. |
+| `modules/eks` | EKS cluster and its IAM role (`AmazonEKSClusterPolicy`), managed node group and node IAM role (`AmazonEKSWorkerNodePolicy`, `AmazonEKS_CNI_Policy`, `AmazonEC2ContainerRegistryReadOnly`). The cluster and the node group run in the private subnets. The API endpoint access (public and private) is configurable. |
 
 ## Layout
 
@@ -41,7 +46,7 @@ flowchart TB
 ├── variables.tf             # root inputs (no defaults)
 ├── outputs.tf
 ├── provider.tf
-├── versions.tf              # AWS provider ~> 6.0
+├── versions.tf              # Terraform >= 1.5, AWS provider ~> 6.0
 ├── terraform.tfvars.example # copy to terraform.tfvars
 ├── backend.tf.example       # optional S3 + DynamoDB remote state
 └── modules/
@@ -51,7 +56,7 @@ flowchart TB
 
 ## Prerequisites
 
-- Terraform (a version that supports AWS provider 6.x)
+- Terraform 1.5 or newer (checked with 1.17.2) and the AWS provider 6.x
 - AWS credentials with permission to create VPC, IAM and EKS resources
 - `kubectl` and the AWS CLI if you want to use the cluster afterwards
 - Optional: an S3 bucket and a DynamoDB table (partition key `LockID`) if you want remote state
@@ -76,7 +81,24 @@ aws eks update-kubeconfig --region <aws_region> --name <cluster_name>
 
 Remove everything with `terraform destroy`.
 
-> **Cost warning:** an EKS control plane and the EC2 worker nodes are billed for as long as they exist. Destroy the stack when you are done testing.
+> **Cost warning:** the EKS control plane, the EC2 worker nodes and the NAT gateway are billed for as long as they exist. Destroy the stack when you are done testing.
+
+### Several environments
+
+The code has no environment switch of its own: different `tfvars` files alone do **not** isolate environments, because they share one state. To run, for example, `dev` and `prod` side by side, give each its own state **and** its own names:
+
+- use a different state: one backend `key` per environment (`eks/dev/terraform.tfstate`, `eks/prod/terraform.tfstate`, see `backend.tf.example`) or one Terraform workspace per environment, and
+- use a different `cluster_name` and CIDR per environment, since the IAM roles are named after the cluster and the VPCs should not overlap.
+
+Applying another environment's `tfvars` to an existing state would try to replace the first environment.
+
+### Subnets and availability zones
+
+Each subnet is placed in the availability zone at the same position as its key in the *sorted* key list of its map (`private-1` gets the first zone, `private-2` the second). Two consequences: you cannot define more subnets per map than the region has zones, and renaming or inserting a key can move existing subnets to another zone, which makes Terraform replace them. Choose key names once and keep them.
+
+### Kubernetes API endpoint access
+
+By default the API endpoint is reachable from the internet and from inside the VPC (`cluster_endpoint_public_access = true`, `cluster_endpoint_private_access = true`). Putting the cluster and nodes in private subnets does **not** make the API private. To make it private only, set `cluster_endpoint_public_access = false`; you then need a network path into the VPC (VPN, bastion, peering or Direct Connect) to run `kubectl`. Setting both to `false` is rejected by AWS.
 
 ## Inputs
 
@@ -91,8 +113,11 @@ Remove everything with `terraform destroy`.
 | `desired_size` | `number` | Desired number of nodes |
 | `min_size` | `number` | Minimum number of nodes |
 | `max_size` | `number` | Maximum number of nodes |
+| `enable_nat_gateway` | `bool` | Create one NAT gateway for the private subnets (default `true`) |
+| `cluster_endpoint_public_access` | `bool` | API endpoint reachable from the internet (default `true`) |
+| `cluster_endpoint_private_access` | `bool` | API endpoint reachable from inside the VPC (default `true`) |
 
-None of the inputs has a default. `terraform.tfvars.example` shows a complete set of values.
+The first nine inputs have no default; the last three do. `terraform.tfvars.example` shows a complete set of values.
 
 ## Outputs
 
@@ -105,12 +130,11 @@ None of the inputs has a default. `terraform.tfvars.example` shows a complete se
 
 Please read this before using it for anything real.
 
-- **Checked automatically:** GitHub Actions runs `terraform fmt -check`, `terraform init -backend=false` and `terraform validate` on every push and pull request. These need no AWS account.
-- **Not tested here:** the stack has not been planned or applied by the CI, and there is no automated test of the running cluster.
-- **Private subnets have no route out.** Only the public subnets get a route table (to the internet gateway). There is no NAT gateway and no VPC endpoints, so nodes in the private subnets cannot reach the internet, ECR or the EKS API through this code alone. Add a NAT gateway with a private route table, or VPC endpoints, before relying on it.
-- The `vpc_id` input of the `eks` module is declared but not used.
-- No resource tags, no cluster logging, no secrets encryption and no add-ons are configured.
-- Other branches of this repository hold earlier variants: `m32` (RDS with a VPC) and `prod` (an EKS version with an S3 backend and DynamoDB lock). They are not part of `main`.
+- **Checked:** `terraform fmt -check -recursive`, `terraform init -backend=false` and `terraform validate` pass with Terraform 1.17.2, and `tflint` (v0.66.0, default rules) reports no issues. GitHub Actions runs fmt, init and validate on pushes to `main` and on pull requests; they need no AWS account.
+- **Not tested:** the stack has never been planned or applied against AWS by me or by CI, and there is no automated test of a running cluster. Whether nodes join the cluster behind the NAT gateway has not been verified.
+- **One NAT gateway** serves all private subnets: cheaper than one per zone, but one zone's outage can cut outbound traffic for all nodes. No VPC endpoints are created.
+- **No** cluster logging, secrets encryption, add-ons, node-group tags or resource tags beyond the subnet tags are configured.
+- Other branches of this repository hold earlier variants (`m32`: RDS with a VPC, `prod`: an EKS version with an S3 backend and DynamoDB lock). They are not part of `main` and are not maintained.
 
 ## License
 

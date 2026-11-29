@@ -17,3 +17,8 @@ instance_types = ["t3.medium"]
 desired_size = 2
 min_size     = 1
 max_size     = 3
+
+# Optional, shown with their defaults
+enable_nat_gateway              = true
+cluster_endpoint_public_access  = true
+cluster_endpoint_private_access = true

@@ -42,3 +42,21 @@ variable "max_size" {
   type        = number
   description = "Maximum number of worker nodes."
 }
+
+variable "enable_nat_gateway" {
+  type        = bool
+  description = "Create one NAT gateway so the nodes in the private subnets can reach the internet, ECR and the EKS API. Costs money while it exists."
+  default     = true
+}
+
+variable "cluster_endpoint_public_access" {
+  type        = bool
+  description = "Whether the Kubernetes API endpoint is reachable from the internet."
+  default     = true
+}
+
+variable "cluster_endpoint_private_access" {
+  type        = bool
+  description = "Whether the Kubernetes API endpoint is reachable from inside the VPC."
+  default     = true
+}
